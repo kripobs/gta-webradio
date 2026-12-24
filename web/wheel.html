@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AWC Radio - Wheel</title>
+<link rel="stylesheet" href="/wheel.css">
+<style>
+#songSearchInput:focus{outline:1px solid #4a6aff}
+.song-hit{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:4px;cursor:pointer}
+.song-hit:hover{background:rgba(245,240,230,0.08)}
+.song-meta{display:flex;flex-direction:column;flex:1;min-width:0}
+.song-title{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.song-artist{font-size:11px;color:rgba(245,240,230,0.6)}
+.song-station{font-size:11px;color:rgba(245,240,230,0.5)}
+.song-game{font-size:10px;color:#4a6aff;text-transform:uppercase}
+.song-dur{font-size:11px;color:rgba(245,240,230,0.5)}
+.song-add{width:28px;height:28px;flex-shrink:0;border-radius:50%;background:#3a5a9a;border:none;color:#fff;cursor:pointer}
+.song-add:hover{background:#4a6aff}
+.song-empty{color:rgba(245,240,230,0.4);font-size:12px;padding:8px}
+.pl-toolbar{display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.pl-item{margin-bottom:12px;border:1px solid rgba(245,240,230,0.15);border-radius:6px}
+.pl-header{display:flex;align-items:center;gap:8px;padding:8px;border-bottom:1px solid rgba(245,240,230,0.1);flex-wrap:wrap}
+.pl-name{font-weight:bold;flex:1;min-width:100px}
+.pl-count{font-size:11px;color:rgba(245,240,230,0.5)}
+.pl-tracks{padding:8px;max-height:200px;overflow:auto}
+.pl-track{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:4px;cursor:pointer}
+.pl-track:hover{background:rgba(245,240,230,0.08)}
+.pl-num{color:rgba(245,240,230,0.4);font-size:11px;width:20px}
+.pl-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-remove{color:#f66;border:none;background:transparent;cursor:pointer;font-weight:bold}
+.pl-empty{color:rgba(245,240,230,0.4);font-size:12px;padding:8px}
+.hidden{display:none !important}
+.mode-btn{background:transparent;color:rgba(245,240,230,0.6);border:1px solid transparent;padding:6px 12px;border-radius:4px;cursor:pointer;font-size:12px;letter-spacing:0.05em}
+.mode-btn:hover{background:rgba(245,240,230,0.1);color:rgba(245,240,230,0.9)}
+.mode-btn.active{background:#3a5a9a;color:#fff;border-color:#4a6aff}
+.mp3-now{display:flex;flex-wrap:wrap;align-items:center;gap:12px;background:rgba(245,240,230,0.04);border:1px solid rgba(245,240,230,0.12);padding:16px;border-radius:10px;margin-bottom:16px}
+.mp3-meta{flex:1;min-width:180px}
+.mp3-title{font-size:1.15rem;font-weight:bold;color:rgb(var(--cream))}
+.mp3-artist{color:rgba(245,240,230,0.6);font-size:.9rem;margin-top:2px}
+.mp3-controls{display:flex;gap:8px;align-items:center}
+.mp3-controls button{background:rgba(245,240,230,0.08);color:rgb(var(--cream));border:1px solid rgba(245,240,230,0.2);padding:8px 12px;border-radius:6px;cursor:pointer}
+.mp3-controls button:hover{background:rgba(245,240,230,0.18)}
+.mp3-seekrow{display:flex;align-items:center;gap:8px;flex:1 1 100%}
+.mp3-seekrow input{flex:1;accent-color:#4a6aff}
+.mp3-search{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:16px}
+.mp3-search input{flex:1;min-width:220px;background:rgba(0,0,0,0.5);border:1px solid rgba(245,240,230,0.25);color:rgb(var(--cream));padding:10px 14px;border-radius:6px;font-size:14px}
+.mp3-search input:focus{outline:1px solid #4a6aff}
+.mp3-search button{background:#3a5a9a;color:#fff;border:none;padding:10px 16px;border-radius:6px;cursor:pointer}
+.mp3-searchResults,.mp3-search #mp3SearchResults{max-height:260px;overflow:auto;margin-bottom:16px}
+#mp3SearchResults{max-height:260px;overflow:auto;margin-bottom:16px}
+.mp3-hit{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:6px;cursor:pointer;border-bottom:1px solid rgba(245,240,230,0.07)}
+.mp3-hit:hover{background:rgba(245,240,230,0.08)}
+.mp3-meta2{display:flex;flex-direction:column;flex:1;min-width:0}
+.mp3-title2{font-size:14px;font-weight:500;color:rgb(var(--cream));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp3-sub{font-size:12px;color:rgba(245,240,230,0.6)}
+.mp3-badge{font-size:11px;color:#4a6aff;text-transform:uppercase}
+.mp3-playbtn,.mp3-addbtn{width:32px;height:32px;flex-shrink:0;border-radius:50%;border:none;cursor:pointer;color:#fff;font-size:14px}
+.mp3-playbtn{background:#3a5a9a}
+.mp3-addbtn{background:rgba(245,240,230,0.12);border:1px solid rgba(245,240,230,0.3)}
+.mp3-playlists{background:rgba(245,240,230,0.04);border:1px solid rgba(245,240,230,0.12);padding:16px;border-radius:10px}
+.mp3-pl-toolbar{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.mp3-pl-toolbar button{background:rgba(245,240,230,0.1);color:rgb(var(--cream));border:1px solid rgba(245,240,230,0.25);padding:8px 14px;border-radius:6px;cursor:pointer;font-size:13px}
+.mp3-pl-item{border:1px solid rgba(245,240,230,0.15);border-radius:8px;margin-bottom:12px}
+.mp3-pl-header{display:flex;align-items:center;gap:8px;padding:10px;border-bottom:1px solid rgba(245,240,230,0.1);flex-wrap:wrap}
+.mp3-pl-name{font-weight:bold;flex:1;min-width:120px;color:rgb(var(--cream))}
+.mp3-pl-count{font-size:12px;color:rgba(245,240,230,0.5)}
+.mp3-pl-header button{background:rgba(245,240,230,0.1);color:rgb(var(--cream));border:1px solid rgba(245,240,230,0.25);padding:5px 10px;border-radius:5px;cursor:pointer;font-size:12px}
+.mp3-pl-header button:hover{background:rgba(245,240,230,0.2)}
+.mp3-pl-tracks{padding:10px;max-height:240px;overflow:auto}
+.mp3-pl-track{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:5px;cursor:pointer}
+.mp3-pl-track:hover{background:rgba(245,240,230,0.08)}
+.mp3-pl-num{color:rgba(245,240,230,0.4);font-size:12px;width:22px}
+.mp3-pl-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgb(var(--cream))}
+.mp3-remove{color:#f66;border:none;background:transparent;cursor:pointer;font-weight:bold}
+.mp3-empty{color:rgba(245,240,230,0.45);font-size:13px;padding:10px}
+body.mp3-mode #nowPlayingStrip, body.mp3-mode #gamePicker, body.mp3-mode #genrePicker, body.mp3-mode #randomBtn, body.mp3-mode #typeFilter, body.mp3-mode #stationsCount, body.mp3-mode #viewToggle, body.mp3-mode #adsToggle, body.mp3-mode #adsBtn{display:none !important}
+body.mp3-mode #mp3View{display:block !important}
+</style>
+</head>
+<body>
+<header class="topbar sticky top-0 z-20 border-b border-cream/20 bg-black">
+  <div class="bar-inner flex items-center justify-between gap-4 px-4 md:px-8 flex-wrap">
+    <div class="flex items-center gap-4 flex-wrap">
+      <h1 class="text-xs uppercase tracking-[0.3em] font-bold text-cream">GTA RADIO</h1>
+      <div id="gamePicker" class="relative"></div>
+      <div id="genrePicker" class="relative"></div>
+      <button type="button" id="randomBtn" class="border border-cream/25 px-3 py-1 rounded text-[11px] uppercase tracking-[0.3em] text-cream/70 cursor-pointer hover:border-cream/50">&#127922; Random</button>
+      <select id="typeFilter" class="hidden bg-black border border-cream/25 text-cream text-xs px-2 py-1 rounded">
+        <option value="all">All</option>
+      </select>
+      <span id="stationsCount" class="text-xs uppercase tracking-[0.2em] text-cream/40"></span>
+    </div>
+    <div class="flex items-center gap-3 flex-wrap">
+      <div id="modeToggle" class="flex items-center gap-1 border border-cream/25 rounded px-1 py-1">
+        <button type="button" id="modeRadioBtn" class="mode-btn active">&#128266; RADIO</button>
+        <button type="button" id="modeMp3Btn" class="mode-btn">&#128192; MP3-PLAYER</button>
+      </div>
+      <div id="viewToggle" class="hidden border border-cream/25 md:flex">
+        <button type="button" id="viewWheel" aria-pressed="true" class="segment-btn active">Wheel</button>
+        <button type="button" id="viewList" aria-pressed="false" class="segment-btn">List</button>
+      </div>
+      <button type="button" id="classicUiBtn" class="segment-btn square" style="display:none">Classic UI</button>
+      <div id="adsToggle" class="hidden md:flex border border-cream/25 flex items-center gap-0">
+        <span class="px-3 text-[10px] uppercase tracking-[0.3em] text-cream/50">Ad breaks</span>
+        <button type="button" id="adsOn" class="segment-on border-l border-cream/25">Ads On</button>
+        <button type="button" id="adsOff" class="segment-off border-l border-cream/25">Ads Off</button>
+      </div>
+      <button type="button" id="adsBtn" class="segment-btn square" style="display:none">Ads</button>
+      <button type="button" id="openSettings" class="h-12 w-12 flex items-center justify-center border border-cream/25 text-cream/70 hover:text-cream hover:border-cream/50">Settings</button>
+      <div id="volumeControl" class="relative shrink-0">
+        <button type="button" id="muteBtn" class="flex h-12 w-12 items-center justify-center border border-cream text-cream hover:bg-cream hover:text-black focus-visible:bg-cream focus-visible:text-black">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19.5 5.5a9 9 0 0 1 0 13"/></svg>
+        </button>
+        <div id="volumePanel" class="absolute left-1/2 z-30 h-[180px] w-9 -translate-x-1/2 border border-cream/70 bg-black/85 text-cream backdrop-blur-md hidden top-full mt-1.5">
+          <div class="flex h-9 items-center justify-center text-[13px] font-bold leading-none tabular-nums" id="volNum">80</div>
+          <div class="absolute left-1/2 top-[39px] h-[120px] w-3 -translate-x-1/2 overflow-hidden bg-cream/15">
+            <div class="absolute inset-x-0 bottom-0 bg-cream transition-[height] duration-75" id="volFill" style="height:80%"></div>
+            <div class="absolute inset-x-0 h-[3px] bg-white" id="volThumb" style="bottom:calc(80% - 1.5px)"></div>
+          </div>
+        </div>
+        <input type="range" id="volume" min="0" max="1" step="0.01" value="0.8" class="hidden">
+      </div>
+    </div>
+  </div>
+</header>
+
+<section id="wheelView" class="wheel-section hidden min-h-[calc(100vh-4.5rem)] items-center justify-center px-8 py-8">
+  <div class="relative" id="wheelContainer">
+    <div id="wheelCenter" class="absolute left-1/2 top-1/2 flex w-[52%] -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center pointer-events-none z-30" style="color: rgb(var(--cream));">
+      <span id="centerLabel" class="text-xs uppercase tracking-[0.3em] text-cream/50 pointer-events-auto">Tune in</span>
+      <h2 id="centerName" class="mt-4 font-bold text-4xl leading-[0.95] lg:text-5xl pointer-events-auto">Pick a station</h2>
+      <p id="centerDesc" class="mt-3 text-sm font-light uppercase tracking-[0.15em] text-cream/70 pointer-events-auto"></p>
+      <div id="centerBadge" class="mt-2 text-[11px] uppercase tracking-[0.25em] text-cream/60 pointer-events-auto"></div>
+      <p id="centerTrack" class="mt-4 max-w-full truncate text-base font-medium uppercase tracking-[0.15em] pointer-events-auto"></p>
+      <div id="centerProgress" class="w-full max-w-xs hidden"></div>
+      <div id="centerControls" class="mt-6 flex flex-wrap items-center justify-center gap-3 pointer-events-auto"></div>
+      <p id="centerNotice" class="mt-4 text-xs font-medium uppercase tracking-[0.2em] text-[#ff4d4d] pointer-events-auto"></p>
+    </div>
+  </div>
+</section>
+
+<section id="listView" class="list-section hidden px-4 py-8 md:px-8 md:py-12 lg:px-24">
+  <div class="mb-6 flex items-baseline justify-between gap-4 border-b border-cream/20 pb-4">
+    <h2 id="stationsTitle" class="text-xs uppercase tracking-[0.3em] text-cream/50">Stations</h2>
+    <p id="stationsCount2" class="text-xs uppercase tracking-[0.2em] text-cream/40"></p>
+  </div>
+  <ul id="stationGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2"></ul>
+</section>
+
+<section id="mp3View" class="hidden px-4 py-6 md:px-8 md:py-10 lg:px-24">
+    <div id="wpSearchModal" class="wp-modal hidden">
+      <div class="wp-modal-box">
+        <div class="wp-modal-head">
+          <span>Song suchen</span>
+          <button id="wpSearchClose" type="button" class="wp-modal-x" aria-label="Schließen">&#10005;</button>
+        </div>
+        <div class="wp-search-row">
+          <input id="wpSearchInput" type="text" placeholder="Song, Sender oder Spiel suchen..." autocomplete="off">
+          <button id="wpSearchGo" type="button">Suchen</button>
+        </div>
+        <div id="wpSearchResults"></div>
+      </div>
+    </div>
+    <div id="wpDialog" class="wp-modal hidden">
+      <div class="wp-modal-box">
+        <div class="wp-modal-head">
+          <span id="wpDialogTitle">Dialog</span>
+          <button id="wpDialogClose" type="button" class="wp-modal-x" aria-label="Schließen">&#10005;</button>
+        </div>
+        <div id="wpDialogBody"></div>
+      </div>
+    </div>
+  </section>
+
+<div id="nowPlayingStrip" class="hidden border-t border-cream/10 px-4 py-3 md:px-8 space-y-2 fixed bottom-0 left-0 right-0 bg-black/92 border-t border-cream/20 z-40">
+  <div class="flex items-center gap-3 md:flex-wrap md:gap-x-4">
+    <div class="flex min-w-0 flex-1 items-center gap-3 md:gap-4">
+      <div id="stripLogoWrap" class="shrink-0 h-10 w-10 rounded object-contain"></div>
+      <div class="min-w-0">
+        <p id="stripLabel" class="text-[10px] uppercase tracking-[0.3em] text-cream/50">Station</p>
+        <p id="stripTitle" class="truncate text-sm font-medium uppercase leading-tight"></p>
+        <p id="stripArtist" class="truncate text-xs font-light uppercase leading-tight tracking-[0.12em] text-cream/60"></p>
+        <p id="stripBadge" class="truncate text-[10px] uppercase tracking-[0.2em] text-[#4a6aff]"></p>
+      </div>
+    </div>
+    <div class="flex shrink-0 items-center gap-2 md:gap-3">
+      <button type="button" id="stripPlayPause" class="segment-btn square">&#9658;</button>
+      <button type="button" id="stripNext" class="segment-btn square">Next</button>
+      <button type="button" id="stripFav" class="segment-btn square">&#9734;</button>
+    </div>
+  </div>
+  <div id="stripProgress" class="w-full"></div>
+  <input type="range" id="seekbar" min="0" max="100" value="0" class="hidden">
+  <div id="stripNotice" class="text-xs font-medium uppercase tracking-[0.2em] text-[#ff4d4d]"></div>
+</div>
+
+<div id="drawerOverlay" class="fixed inset-0 z-40 bg-black/80 backdrop-blur-sm hidden"></div>
+
+
+
+<div id="settingsDrawer" class="fixed right-0 top-0 h-full w-full max-w-xs z-50 bg-black border-l border-cream/20 transform translate-x-full transition-transform duration-300 flex flex-col">
+  <div class="p-6 border-b border-cream/10 flex items-center justify-between">
+    <h2 class="text-xs uppercase tracking-[0.3em] font-bold text-cream">Settings</h2>
+    <button type="button" id="closeSettings" class="text-cream/50 hover:text-cream">&#215;</button>
+  </div>
+  <div class="flex-1 overflow-y-auto p-6 space-y-6">
+    <div class="space-y-3">
+      <p class="text-xs uppercase tracking-[0.3em] text-cream/50">Content</p>
+      <div id="settings" class="space-y-2">
+        <div id="settingsContent" class="space-y-2"></div>
+      </div>
+    </div>
+    <div class="space-y-3">
+      <p class="text-xs uppercase tracking-[0.3em] text-cream/50">UI</p>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-cream/70">View</span>
+        <select id="uiViewSelect" class="bg-black border border-cream/25 text-cream text-xs px-2 py-1 rounded">
+          <option value="wheel">Wheel</option>
+          <option value="list">List</option>
+        </select>
+      </div>
+    </div>
+    <div class="space-y-3">
+      <p class="text-xs uppercase tracking-[0.3em] text-cream/50">Timer</p>
+      <button type="button" id="sleepTimerBtn" class="w-full text-left border border-cream/25 text-cream text-xs px-3 py-2 rounded hover:bg-cream/10">Sleep Timer</button>
+      <button type="button" id="alarmBtn" class="w-full text-left border border-cream/25 text-cream text-xs px-3 py-2 rounded hover:bg-cream/10">Alarm</button>
+    </div>
+  </div>
+</div>
+
+<div id="tracklistDrawer" class="fixed right-0 top-0 h-full w-full max-w-xs z-50 bg-black border-l border-cream/20 transform translate-x-full transition-transform duration-300 flex flex-col">
+  <div class="p-6 border-b border-cream/10 flex items-center justify-between">
+    <h2 id="tracklistTitle" class="text-xs uppercase tracking-[0.3em] font-bold text-cream">Tracks</h2>
+    <button type="button" id="closeTracklist" class="text-cream/50 hover:text-cream">&#215;</button>
+  </div>
+  <div id="tracklistContent" class="flex-1 overflow-y-auto p-6 space-y-3"></div>
+</div>
+
+<audio id="a1" preload="auto"></audio>
+<audio id="a2" preload="auto"></audio>
+<script src="/wheel.js"></script>
+</body>
+</html>

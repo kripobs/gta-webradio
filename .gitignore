@@ -1,0 +1,33 @@
+# Built binaries
+gta-radio
+gta-radio.exe
+awc-web.exe
+awc-web.exe~
+*.exe
+
+# Packs & audio (build artifacts)
+Pakfiles/
+packs/
+*.pak
+*.radiopak
+*.newspak
+*.opus
+*.wav
+
+# Logos (local, not committed)
+web/logos/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
