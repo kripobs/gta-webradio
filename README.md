@@ -90,8 +90,10 @@ gta-radio\
 
 ## Build-Skripte (Python)
 
-Alle Pack-Skripte verpacken **strikt nur `.opus`-Dateiles** (`.wav` wird ignoriert)
-und erzeugen das `AWCPACK1`-Format (32-Byte-Header + Audio + JSON-Index, siehe `pack.go`).
+Alle Pack-Skripte verpacken **strikt nur `.opus`-Dateien** (`.wav` wird ignoriert)
+und erzeugen das `AWCPACK1`-Format (32-Byte-Header + Audio + JSON-Index, siehe
+`pack.go`). Detaillierte Quell-Layouts und eine Audio-Konvertierungsanleitung
+finden Sie in [`BUILD.md`](BUILD.md).
 
 ### `build_gta4_packs.py`
 

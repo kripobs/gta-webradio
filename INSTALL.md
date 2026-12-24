@@ -49,6 +49,9 @@ python build_gta4_packs.py --src ./export_gta4 --out Pakfiles
 Die Skripte verpacken ausschließlich `.opus`-Dateien im `AWCPACK1`-Format.
 `.wav`-Dateien werden ignoriert.
 
+Detaillierte Quell-Layouts, eine Audio-Konvertierungsanleitung (FFmpeg) sowie
+ein rechtlicher Hinweis zu Audio-Quellen finden Sie in [`BUILD.md`](BUILD.md).
+
 ## Server kompilieren
 
 ```powershell
