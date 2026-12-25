@@ -57,6 +57,7 @@ http://localhost:8080
 gta-radio\
 ├── gta-radio.exe               # gebautes Go-Binary (gitignored)
 ├── gta-radio.exe~              # temporäres Binary (gitignored)
+├── prewarm-cache.exe           # Low-Bitrate-Cache-Vorrendern (gitignored)
 ├── main.go                     # HTTP-Server & CLI-Flags
 ├── radio.go                    # Radiologik (Segmente, Ads, News, DJ, Independence FM)
 ├── pack.go                     # AWCPACK1-Pack-Reader (Header + JSON-Index + Audio)
@@ -164,6 +165,8 @@ CLI: `--out ./web/logos/wiki` (Default: `./web/logos/wiki`).
 | `--cache-dir` | `./cache_low` | Verzeichnis für Low-Bitrate-Transcoder-Cache |
 | `--low-bitrate` | `48` | Low-Bitrate für Musik & Talkshows (kbps) |
 | `--low-voice-bitrate` | `24` | Low-Bitrate für Sprache & Mono (kbps) |
+| `--prewarm` | `false` | Alle Audio-Dateien vorab in den Low-Bitrate-Cache encodieren und beenden |
+| `--workers` | `CPU-Anzahl` | Parallele Worker für `--prewarm` |
 
 Beispiel:
 
@@ -188,6 +191,26 @@ Frontend: Ein Ein-Klick-Button neben `🎲 Random` schaltet zwischen `📶 Auto`
 ### Nächste-Segmente Pre-Caching
 
 Beim Abruf von `/api/channel/{id}/next` oder `/api/track` liefert der Server zusätzlich ein `upcoming`-Array mit den nächsten 2 Segmenten (inkl. `?q=low` bei Aktivierung). Der Server transkodiert diese im Hintergrund (max. 2 parallele Jobs) in `cache_low`. Der Browser lädt das nächste Segment per `fetch({priority:'low'})` vor (maximal 1–2 voraus, `AbortController` bei Senderwechsel).
+
+### Cache vorab rendern (`prewarm-cache.exe` / `--prewarm`)
+
+Statt auf On-the-Fly-Transcoding zu warten, kann der Low-Bitrate-Cache einmalig komplett vorab gerendert werden:
+
+**Als eigenständige Executable (Erkennung am Dateinamen `prewarm*`):**
+
+```powershell
+go build -ldflags="-s -w" -o prewarm-cache.exe .
+.\prewarm-cache.exe --packs ./Pakfiles --cache-dir ./cache_low --workers 8
+```
+
+**Oder über das Hauptbinary mit `--prewarm`:**
+
+```powershell
+go build -ldflags="-s -w" -o gta-radio.exe .
+.\gta-radio.exe --prewarm --dir ./Pakfiles --cache-dir ./cache_low --workers 8
+```
+
+CLI-Flags: `--packs` (Default `./Pakfiles`), `--legacy-dir` (optional), `--cache-dir` (Default `./cache_low`), `--low-bitrate` (Default `48`), `--low-voice-bitrate` (Default `24`), `--workers` (Default `CPU-Anzahl`). Benötigt `opus-tools` (`opusenc`, `opusdec`). Bereits vorhandene Cache-Dateien werden übersprungen, sodass das Tool jederzeit unterbrochen und fortgesetzt werden kann.
 
 ## GitHub-Setup
 

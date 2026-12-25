@@ -7,6 +7,7 @@ import (
 	"embed"
 	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -73,13 +74,32 @@ func NewServer(lib *Library, host, port, content string, ads, news, dj, talk, ji
 }
 
 func lookOpusTools() (string, string) {
-	for _, dir := range []string{".", ""} {
-		if enc, err := exec.LookPath(filepath.Join(dir, "opusenc")); err == nil {
-			if dec, err := exec.LookPath(filepath.Join(dir, "opusdec")); err == nil {
+	decName := func(encName string) string {
+		if strings.HasSuffix(encName, ".exe") {
+			return "opusdec.exe"
+		}
+		return "opusdec"
+	}
+	// 1. Check current directory
+	for _, name := range []string{"opusenc", "opusenc.exe"} {
+		if enc, err := exec.LookPath(filepath.Join(".", name)); err == nil {
+			if dec, err := exec.LookPath(filepath.Join(".", decName(name))); err == nil {
 				return enc, dec
 			}
 		}
 	}
+	// 2. Check executable directory
+	if exePath, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exePath)
+		for _, name := range []string{"opusenc", "opusenc.exe"} {
+			if enc, err := exec.LookPath(filepath.Join(exeDir, name)); err == nil {
+				if dec, err := exec.LookPath(filepath.Join(exeDir, decName(name))); err == nil {
+					return enc, dec
+				}
+			}
+		}
+	}
+	// 3. Check PATH
 	enc, _ := exec.LookPath("opusenc")
 	dec, _ := exec.LookPath("opusdec")
 	return enc, dec
@@ -426,7 +446,7 @@ func (s *Server) transcodeToCache(p *Pack, fe FileEntry, cachePath, rate, profil
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0755); err != nil {
 		return "", err
 	}
-	tmpFile := cachePath + ".tmp"
+	tmpFile := strings.TrimSuffix(cachePath, ".opus") + ".tmp.opus"
 
 	f, err := os.Open(p.Path)
 	if err != nil {
@@ -472,6 +492,7 @@ func (s *Server) transcodeToCache(p *Pack, fe FileEntry, cachePath, rate, profil
 
 	if err := <-encErrCh; err != nil {
 		os.Remove(tmpFile)
+		log.Printf("transcodeToCache: opusenc failed for %s: %v (stderr: %s)", cachePath, err, encErr.String())
 		return "", err
 	}
 
@@ -768,7 +789,7 @@ func (s *Server) transcodeFileToCache(srcPath, cachePath, rate, profile string) 
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0755); err != nil {
 		return "", err
 	}
-	tmpFile := cachePath + ".tmp"
+	tmpFile := strings.TrimSuffix(cachePath, ".opus") + ".tmp.opus"
 
 	f, err := os.Open(srcPath)
 	if err != nil {
@@ -813,6 +834,7 @@ func (s *Server) transcodeFileToCache(srcPath, cachePath, rate, profile string) 
 
 	if err := <-encErrCh; err != nil {
 		os.Remove(tmpFile)
+		log.Printf("transcodeFileToCache: opusenc failed for %s: %v (stderr: %s)", cachePath, err, encErr.String())
 		return "", err
 	}
 
@@ -864,11 +886,11 @@ func (s *Server) prewarmKey(packName, key string) {
 	}
 	select {
 	case prewarmSem <- struct{}{}:
-		defer func() { <-prewarmSem }()
 	default:
 		return
 	}
-	go s.prewarmSegment(packName, key)
+	defer func() { <-prewarmSem }()
+	s.prewarmSegment(packName, key)
 }
 
 func (s *Server) prewarmSegment(packName, key string) {

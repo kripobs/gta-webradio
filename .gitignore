@@ -1,6 +1,8 @@
 # Built binaries
 gta-radio
 gta-radio.exe
+prewarm-cache
+prewarm-cache.exe
 awc-web.exe
 awc-web.exe~
 *.exe

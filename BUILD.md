@@ -181,6 +181,60 @@ legacy_radio/
 Sender werden automatisch dem internen Legacy-Katalog (`legacy_catalog.go`)
 zugeordnet. Nicht erkannte Dateien werden als generische Musiksender behandelt.
 
+## `prewarm-cache.exe` — Low-Bitrate-Cache vorab rendern
+
+Das Tool rendert den Low-Bitrate-Disk-Cache (`cache_low/`) vorab auf dem PC,
+statt auf On-the-Fly-Transcoding zu warten. Es liest alle `.radiopak` /
+`.newspak`-Dateien (und optional einen `--legacy-dir`), transkodiert jedes
+eingebettete `.opus` via `opusdec` + `opusenc` (opus-tools) und schreibt das
+Ergebnis atomar unter `<cache-dir>/<pack>/<key>.opus` bzw.
+`<cache-dir>/legacy/<relPath>.opus`. Bereits vorhandene Cache-Dateien werden
+übersprungen, sodass das Tool jederzeit unterbrochen und fortgesetzt werden
+kann.
+
+### Build
+
+```powershell
+go build -ldflags="-s -w" -o prewarm-cache.exe .
+```
+
+### Verwendung
+
+Als eigenständige Executable (Erkennung am Dateinamen `prewarm*`):
+
+```powershell
+.\prewarm-cache.exe --packs ./Pakfiles --cache-dir ./cache_low --workers 8
+```
+
+Oder über das Hauptbinary mit dem `--prewarm`-Flag:
+
+```powershell
+.\gta-radio.exe --prewarm --dir ./Pakfiles --cache-dir ./cache_low --workers 8
+```
+
+### CLI-Flags
+
+| Flag | Default | Bedeutung |
+|------|---------|-----------|
+| `--packs` (bzw. `--dir`) | `./Pakfiles` | Ordner mit `.radiopak` / `.newspak`-Dateien |
+| `--legacy-dir` | `""` | Optionaler Legacy-Audio-Ordner |
+| `--cache-dir` | `./cache_low` | Ziel-Cache-Verzeichnis |
+| `--low-bitrate` | `48` | kbps für Musik & Talkshows |
+| `--low-voice-bitrate` | `24` | kbps für Sprache, Ads, News, Jingles, DJ & Mono |
+| `--workers` | `CPU-Anzahl` | Parallele Worker-Threads |
+
+**Voraussetzung:** `opusenc` und `opusdec` (opus-tools) müssen im `PATH` oder
+im aktuellen Verzeichnis (oder neben der Executable) verfügbar sein.
+
+### Profil-Erkennung
+
+Gleiche Regeln wie im Server:
+- Key enthält `adverts`, `news`, `jingle`, `dj`, `intro`, `outro`, `toads`,
+  `tonews` oder `id_` **oder** OpusHead meldet Mono (`channels == 1`):
+  `24k Mono` (`--bitrate 24 --downmix-mono --speech`)
+- Alle übrigen Musik- und Talkshow-Dateien: `48k Stereo`
+  (`--bitrate 48 --music`)
+
 ## Nach dem Build
 
 1. Packs liegen unter `Pakfiles/` (gitignored).
