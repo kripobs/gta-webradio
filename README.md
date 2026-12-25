@@ -20,6 +20,7 @@ CLI-Rechtesystem.
 * **AWCPACK1-Format:** kompakte 32-Byte-Header-Packs mit JSON-Index + Opus-Audio.
 * **Legacy-Katalog** für ältere GTA-Radio-Dateien (`--legacy-dir`).
 * **GTA VI mit Podcasts, Mixen, zentralen Advert/News-Pools.**
+* **Intelligenter Low-Bandwidth-Modus:** `--cache-dir`, `--low-bitrate`, `--low-voice-bitrate` mit `opusdec`/`opusenc`-Transcodierung (48k Stereo / 24k Mono), Disk-Cache unter `cache_low/`, Ein-Klick-Toggle (`Auto` / `Low` / `HQ`) neben dem `🎲 Random`-Button, Zustand in `localStorage` (`awc_audio_quality`).
 
 ## Schnellstart
 
@@ -160,6 +161,9 @@ CLI: `--out ./web/logos/wiki` (Default: `./web/logos/wiki`).
 | `--seek` | `""` | Seekbar: `true`, `false`, `select` |
 | `--ui` | `classic` | UI-Modus: `classic`, `wheel`, `select` |
 | `--password` | `""` | HTTP Basic-Auth-Passwort (leer = kein Passwort) |
+| `--cache-dir` | `./cache_low` | Verzeichnis für Low-Bitrate-Transcoder-Cache |
+| `--low-bitrate` | `48` | Low-Bitrate für Musik & Talkshows (kbps) |
+| `--low-voice-bitrate` | `24` | Low-Bitrate für Sprache & Mono (kbps) |
 
 Beispiel:
 
@@ -172,6 +176,18 @@ Beispiel:
 ```powershell
 go build -ldflags="-s -w" -o gta-radio.exe .
 ```
+
+## Low-Bandwidth-Modus (Sparmodus)
+
+Der Sparmodus transkodiert Audio im `?q=low`-Modus auf 48k Stereo (Musik/Talk) bzw. 24k Mono (Werbung, News, Jingles, DJ-Talk) und cached die Ergebnisse unter `cache_low/`. Benötigt `opus-tools` (`opusenc`, `opusdec`) im PATH oder im aktuellen Verzeichnis.
+
+Beim Start wird per `exec.LookPath` geprüft, ob beide Tools verfügbar sind; fehlen sie, fällt der Server lautlos auf Original-Audio zurück.
+
+Frontend: Ein Ein-Klick-Button neben `🎲 Random` schaltet zwischen `📶 Auto` (automatische Downgrade bei `saveData`, 2G/3G oder >2,5s Buffering), `📉 Low` (erzwungen `?q=low`) und `🎧 HQ` (Originalqualität). Der Zustand wird in `localStorage` (`awc_audio_quality`) gespeichert.
+
+### Nächste-Segmente Pre-Caching
+
+Beim Abruf von `/api/channel/{id}/next` oder `/api/track` liefert der Server zusätzlich ein `upcoming`-Array mit den nächsten 2 Segmenten (inkl. `?q=low` bei Aktivierung). Der Server transkodiert diese im Hintergrund (max. 2 parallele Jobs) in `cache_low`. Der Browser lädt das nächste Segment per `fetch({priority:'low'})` vor (maximal 1–2 voraus, `AbortController` bei Senderwechsel).
 
 ## GitHub-Setup
 

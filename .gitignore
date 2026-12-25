@@ -4,6 +4,8 @@ gta-radio.exe
 awc-web.exe
 awc-web.exe~
 *.exe
+opusenc.exe
+opusdec.exe
 
 # Packs & audio (build artifacts)
 Pakfiles/
@@ -13,6 +15,9 @@ packs/
 *.newspak
 *.opus
 *.wav
+
+# Low-bandwidth transcoder cache
+cache_low/
 
 # Logos (local, not committed)
 web/logos/

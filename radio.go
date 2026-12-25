@@ -37,6 +37,7 @@ type Segment struct {
 	DJIntro []DJPoint  `json:"djIntro,omitempty"`
 	DJOutro []DJPoint  `json:"djOutro,omitempty"`
 	Offset  float64    `json:"offset,omitempty"`
+	Upcoming []TrackInfo `json:"upcoming,omitempty"`
 }
 
 const (
@@ -242,6 +243,7 @@ type channelState struct {
 	IndepGenre       string
 	IndepRemSec      float64
 	LastGame         string
+	Upcoming         []Segment
 }
 
 type Radio struct {
@@ -450,19 +452,32 @@ func (r *Radio) NextSegment(packName, stationName string, forceAdvance bool) Seg
 	cs := r.getState(key)
 
 	if forceAdvance || cs.CurrentSeg == nil || cs.Duration <= 0 {
-		seg := r.advanceSegment(packName, st, cs)
+		r.fillUpcoming(packName, st, cs, 2)
+		if len(cs.Upcoming) == 0 {
+			r.fillUpcoming(packName, st, cs, 2)
+		}
+		seg := cs.Upcoming[0]
+		cs.Upcoming = cs.Upcoming[1:]
+		r.fillUpcoming(packName, st, cs, 2)
 		cs.CurrentSeg = &seg
 		cs.StartedAt = time.Now()
 		cs.Duration = segDuration(&seg)
 		seg.Offset = 0
-		return seg
+		seg.Upcoming = tracksToUpcoming(cs.Upcoming)
+		return r.ensureValidSegment(packName, st, cs, seg)
 	}
 
 	elapsed := time.Since(cs.StartedAt).Seconds()
 	steps := 0
 	for elapsed >= cs.Duration && steps < 20 {
 		elapsed -= cs.Duration
-		next := r.advanceSegment(packName, st, cs)
+		r.fillUpcoming(packName, st, cs, 2)
+		if len(cs.Upcoming) == 0 {
+			r.fillUpcoming(packName, st, cs, 2)
+		}
+		next := cs.Upcoming[0]
+		cs.Upcoming = cs.Upcoming[1:]
+		r.fillUpcoming(packName, st, cs, 2)
 		cs.CurrentSeg = &next
 		cs.StartedAt = time.Now()
 		cs.Duration = segDuration(&next)
@@ -473,11 +488,40 @@ func (r *Radio) NextSegment(packName, stationName string, forceAdvance bool) Seg
 		seg.Offset = 0
 		cs.StartedAt = time.Now()
 		cs.Duration = segDuration(&seg)
-		return seg
+		r.fillUpcoming(packName, st, cs, 2)
+		seg.Upcoming = tracksToUpcoming(cs.Upcoming)
+		return r.ensureValidSegment(packName, st, cs, seg)
 	}
 	out := *cs.CurrentSeg
 	out.Offset = elapsed
-	return out
+	r.fillUpcoming(packName, st, cs, 2)
+	out.Upcoming = tracksToUpcoming(cs.Upcoming)
+	return r.ensureValidSegment(packName, st, cs, out)
+}
+
+func (r *Radio) ensureValidSegment(packName string, st Station, cs *channelState, seg Segment) Segment {
+	if seg.Track != nil && seg.Track.URL != "" {
+		return seg
+	}
+	// Fall back to music if the chosen segment has no valid track
+	return r.nextMusic(packName, st, cs)
+}
+
+func (r *Radio) fillUpcoming(packName string, st Station, cs *channelState, target int) {
+	for len(cs.Upcoming) < target {
+		seg := r.advanceSegment(packName, st, cs)
+		cs.Upcoming = append(cs.Upcoming, seg)
+	}
+}
+
+func tracksToUpcoming(upcoming []Segment) []TrackInfo {
+	var result []TrackInfo
+	for _, s := range upcoming {
+		if s.Track != nil {
+			result = append(result, *s.Track)
+		}
+	}
+	return result
 }
 
 func (r *Radio) advanceSegment(packName string, st Station, cs *channelState) Segment {
@@ -600,6 +644,76 @@ func segDuration(seg *Segment) float64 {
 		return seg.Track.Dur
 	}
 	return 5.0
+}
+
+func (seg *Segment) Clone() *Segment {
+	if seg == nil {
+		return nil
+	}
+	c := *seg
+	if seg.Track != nil {
+		t := *seg.Track
+		c.Track = &t
+	}
+	if seg.Jingles != nil {
+		c.Jingles = append([]TrackInfo{}, seg.Jingles...)
+	}
+	if seg.DJIntro != nil {
+		c.DJIntro = append([]DJPoint{}, seg.DJIntro...)
+	}
+	if seg.DJOutro != nil {
+		c.DJOutro = append([]DJPoint{}, seg.DJOutro...)
+	}
+	return &c
+}
+
+func (cs *channelState) Clone() *channelState {
+	clone := &channelState{
+		State:            cs.State,
+		LastNews:         cs.LastNews,
+		PodIdx:           cs.PodIdx,
+		PlayIdx:          cs.PlayIdx,
+		TransitionDone:   cs.TransitionDone,
+		PendingState:     cs.PendingState,
+		SongsSinceAd:     cs.SongsSinceAd,
+		SongsSinceNews:   cs.SongsSinceNews,
+		RemainingAds:     cs.RemainingAds,
+		RemainingNews:    cs.RemainingNews,
+		Duration:         cs.Duration,
+		IndepGenre:       cs.IndepGenre,
+		IndepRemSec:      cs.IndepRemSec,
+		LastGame:         cs.LastGame,
+		History:          append([]string{}, cs.History...),
+		Upcoming:         append([]Segment{}, cs.Upcoming...),
+	}
+	if cs.CurrentSeg != nil {
+		clone.CurrentSeg = cs.CurrentSeg.Clone()
+	}
+	if !cs.StartedAt.IsZero() {
+		clone.StartedAt = cs.StartedAt
+	}
+	return clone
+}
+
+// PreviewUpcoming returns the already-planned upcoming segments for a channel
+// (filled up to n), without advancing the real playback state. It mirrors the
+// queue that NextSegment() will consume, so prewarm and the real next song stay
+// identical.
+func (r *Radio) PreviewUpcoming(packName, stationName string, n int) []Segment {
+	if packName == "legacy" {
+		return nil
+	}
+	st, _, ok := r.findStation(packName, stationName)
+	if !ok {
+		return nil
+	}
+	key := r.channelKey(packName, stationName)
+	cs := r.getState(key)
+	r.fillUpcoming(packName, st, cs, n)
+	if len(cs.Upcoming) > n {
+		return cs.Upcoming[:n]
+	}
+	return cs.Upcoming
 }
 
 func (r *Radio) nextMusic(packName string, st Station, cs *channelState) Segment {
@@ -997,7 +1111,10 @@ func (r *Radio) nextTalk(packName string, st Station, cs *channelState) Segment 
 func (r *Radio) nextPodcast(packName string, pod Podcast, p *Pack) Segment {
 	_ = p
 	if len(pod.Episodes) == 0 {
-		return Segment{Type: "error", State: "error"}
+		// fall back to music if no episodes
+		cs := r.getState(r.channelKey(packName, pod.Name))
+		st := Station{Name: pod.Name, Songs: nil, Jingles: nil, Voices: nil, Beds: nil, Talk: nil, Ads: nil, Kind: "music"}
+		return r.nextMusic(packName, st, cs)
 	}
 	ep := pod.Episodes[0]
 	cs := r.getState(r.channelKey(packName, pod.Name))
@@ -1017,7 +1134,10 @@ func (r *Radio) nextPodcast(packName string, pod Podcast, p *Pack) Segment {
 
 func (r *Radio) nextPlaylist(packName string, pl Playlist, p *Pack) Segment {
 	if len(pl.Tracks) == 0 {
-		return Segment{Type: "error", State: "error"}
+		// fall back to music if playlist has no tracks
+		cs := r.getState(r.channelKey(packName, pl.Name))
+		st := Station{Name: pl.Name, Songs: nil, Jingles: nil, Voices: nil, Beds: nil, Talk: nil, Ads: nil, Kind: "music"}
+		return r.nextMusic(packName, st, cs)
 	}
 	tr := pl.Tracks[0]
 	cs := r.getState(r.channelKey(packName, pl.Name))

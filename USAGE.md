@@ -75,6 +75,37 @@ von `gtavi_adverts` rückwärts.
 
 * Port anpassen: `--port 3000`
 * Bind-Adresse ändern: `--host 127.0.0.1` (nur localhost)
-* Logos fehlen? `fetch_logos.py` ausführen oder eigene PNG/SVG unter
-  `web/logos/` ablegen.
+* Logos fehlen? `fetch_logos.py` ausführen oder eigene PNG/SVG unter `web/logos/` ablegen.
 * Packs nach Änderung neu bauen und Server neu starten.
+
+## Low-Bandwidth-Modus (Sparmodus)
+
+Der Sparmodus reduziert die Bandbreite durch Transcodierung auf 48k kbps Stereo (Musik/Talkshows) bzw. 24k kbps Mono (Werbung, News, Jingles, DJ-Talk, Mono-Quellen) mittels `opusdec` + `opusenc` (opus-tools). Gecachte Dateien landen unter `cache_low/`.
+
+### Neue CLI-Flags
+
+| Flag | Default | Bedeutung |
+|------|---------|-----------|
+| `--cache-dir` | `./cache_low` | Verzeichnis für den Transcoder-Cache |
+| `--low-bitrate` | `48` | Bitrate für Musik & Talkshows (kbps) |
+| `--low-voice-bitrate` | `24` | Bitrate für Sprache & Mono (kbps) |
+
+### Audio-Qualität-Toggle
+
+Neben dem `🎲 Random`-Button in beiden UIs (Classic & Wheel) befindet sich ein Ein-Klick-Toggle, der durch drei Zustände schaltet und in `localStorage` (`awc_audio_quality`) speichert:
+
+| Zustand | Bedeutung |
+|---------|-----------|
+| `📶 Auto` | Automatische Downgrade bei `navigator.connection.saveData`, 2G/3G oder >2,5s Buffering |
+| `📉 Low` | Erzwingt `?q=low` auf allen Stream-URLs (auch bei gutem Netz) |
+| `🎧 HQ` | Erzwingt Originalqualität dauerhaft |
+
+Im `Auto`-Modus zeigt der Button `📶 Auto (48k)` an, wenn aktiv heruntergeregelt wurde. Im aktiven Low-Modus wird `?q=low` an alle `/stream/...`-URLs angehängt (DJ-Intros/-Outros, Ads, News, Jingles, Webamp-Tracks).
+
+### Pre-Caching
+
+Beim Abruf von `/api/channel/{id}/next` oder `/api/track` (mit `?q=low`) liefert der Server zusätzlich ein `upcoming`-Array mit den nächsten 2 Segmenten. Diese werden serverseitig im Hintergrund (max. 2 parallele Transcodier-Jobs) in `cache_low` vortranskodiert. Der Browser lädt das nächste Segment mit `fetch({priority:'low'})` vor (maximal 1–2 voraus, Abbruch bei Senderwechsel via `AbortController`).
+
+### Voraussetzungen
+
+`opus-tools` (`opusenc`, `opusdec`) muss im PATH oder im aktuellen Verzeichnis verfügbar sein. Fehlen die Tools, fällt der Server lautlos auf Original-Audio zurück.

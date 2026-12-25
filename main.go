@@ -22,6 +22,9 @@ func main() {
 	seek := flag.String("seek", "", "seekbar: true, false, or select (empty=use --default)")
 	ui := flag.String("ui", "classic", "ui mode: classic, wheel, or select")
 	password := flag.String("password", "", "Optionales Passwort für HTTP Basic Auth (leer = kein Passwort)")
+	cacheDir := flag.String("cache-dir", "./cache_low", "Verzeichnis für Low-Bitrate-Transcoder-Cache")
+	lowBitrate := flag.String("low-bitrate", "48", "Low-Bitrate für Musik & Talkshows (kbps)")
+	lowVoiceBitrate := flag.String("low-voice-bitrate", "24", "Low-Bitrate für Sprache & Mono (kbps)")
 	flag.Parse()
 	if *ads == "" { *ads = *defaultVal }
 	if *news == "" { *news = *defaultVal }
@@ -36,7 +39,7 @@ func main() {
 	}
 	log.Printf("loaded %d packs from %s (legacy-dir=%s)", len(lib.Packs), *dir, *legacyDir)
 
-	srv := NewServer(lib, *host, *port, *content, *ads, *news, *dj, *talk, *jingles, *seek, *legacyDir, *ui, *password)
+	srv := NewServer(lib, *host, *port, *content, *ads, *news, *dj, *talk, *jingles, *seek, *legacyDir, *ui, *password, *cacheDir, *lowBitrate, *lowVoiceBitrate)
 	addr := fmt.Sprintf("%s:%s", *host, *port)
 	log.Printf("listening on http://%s", addr)
 	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {

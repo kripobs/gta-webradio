@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"embed"
@@ -10,12 +11,16 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
 var zeroTime time.Time
+
+var prewarmSem = make(chan struct{}, 2)
 
 //go:embed web
 var webFS embed.FS
@@ -26,20 +31,28 @@ type contentElem struct {
 }
 
 type Server struct {
-	Lib         *Library
-	Radio       *Radio
-	Port        string
-	Host        string
-	ContentMode string
-	Ads         contentElem
-	News        contentElem
-	DJ          contentElem
-	Talk        contentElem
-	Jingles     contentElem
-	Seek        contentElem
-	LegacyDir   string
-	UIMode      string
-	Password    string
+	Lib             *Library
+	Radio           *Radio
+	Port            string
+	Host            string
+	ContentMode     string
+	Ads             contentElem
+	News            contentElem
+	DJ              contentElem
+	Talk            contentElem
+	Jingles         contentElem
+	Seek            contentElem
+	LegacyDir       string
+	UIMode          string
+	Password        string
+	CacheDir        string
+	LowBitrate      string
+	LowVoiceBitrate string
+	opusEncPath     string
+	opusDecPath     string
+	opusAvailable   bool
+	transcodeMu     sync.Mutex
+	transcodeLocks  map[string]*sync.Mutex
 }
 
 func parseElem(s string) contentElem {
@@ -53,9 +66,23 @@ func parseElem(s string) contentElem {
 	}
 }
 
-func NewServer(lib *Library, host, port, content string, ads, news, dj, talk, jingles, seek, legacyDir, ui, password string) *Server {
+func NewServer(lib *Library, host, port, content string, ads, news, dj, talk, jingles, seek, legacyDir, ui, password, cacheDir, lowBitrate, lowVoiceBitrate string) *Server {
 	ae, ne, de, te, je, se := parseElem(ads), parseElem(news), parseElem(dj), parseElem(talk), parseElem(jingles), parseElem(seek)
-	return &Server{Lib: lib, Radio: NewRadio(lib, ae.Enabled, ne.Enabled, de.Enabled, te.Enabled, je.Enabled, legacyDir), Host: host, Port: port, ContentMode: content, Ads: ae, News: ne, DJ: de, Talk: te, Jingles: je, Seek: se, LegacyDir: legacyDir, UIMode: ui, Password: password}
+	encPath, decPath := lookOpusTools()
+	return &Server{Lib: lib, Radio: NewRadio(lib, ae.Enabled, ne.Enabled, de.Enabled, te.Enabled, je.Enabled, legacyDir), Host: host, Port: port, ContentMode: content, Ads: ae, News: ne, DJ: de, Talk: te, Jingles: je, Seek: se, LegacyDir: legacyDir, UIMode: ui, Password: password, CacheDir: cacheDir, LowBitrate: lowBitrate, LowVoiceBitrate: lowVoiceBitrate, opusEncPath: encPath, opusDecPath: decPath, opusAvailable: encPath != "" && decPath != "", transcodeLocks: make(map[string]*sync.Mutex)}
+}
+
+func lookOpusTools() (string, string) {
+	for _, dir := range []string{".", ""} {
+		if enc, err := exec.LookPath(filepath.Join(dir, "opusenc")); err == nil {
+			if dec, err := exec.LookPath(filepath.Join(dir, "opusdec")); err == nil {
+				return enc, dec
+			}
+		}
+	}
+	enc, _ := exec.LookPath("opusenc")
+	dec, _ := exec.LookPath("opusdec")
+	return enc, dec
 }
 
 func (s *Server) Handler() http.Handler {
@@ -64,11 +91,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/channels", s.handleChannels)
 	mux.HandleFunc("GET /api/songs", s.handleSongs)
 	mux.HandleFunc("GET /api/channel/{id}/next", s.handleNext)
+	mux.HandleFunc("GET /api/track", s.handleTrack)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("POST /api/settings", s.handlePostSettings)
 	mux.HandleFunc("POST /api/independence", s.handleIndependence)
 	mux.HandleFunc("GET /stream/{pack}/{key...}", s.handleStream)
 	mux.HandleFunc("GET /legacy-stream/{path...}", s.handleLegacyStream)
+	mux.HandleFunc("GET /favicon.svg", s.handleFavicon)
 	mux.HandleFunc("GET /", s.handleIndex)
 	mux.HandleFunc("GET /classic", s.handleClassic)
 	mux.HandleFunc("GET /wheel", s.handleWheel)
@@ -223,6 +252,56 @@ func (s *Server) handleNext(w http.ResponseWriter, r *http.Request) {
 	}
 	forceAdvance := r.URL.Query().Get("advance") == "1"
 	seg := s.Radio.NextSegment(parts[0], parts[1], forceAdvance)
+
+	low := r.URL.Query().Get("q") == "low"
+	if low {
+		for i := range seg.Upcoming {
+			if strings.Contains(seg.Upcoming[i].URL, "?") {
+				seg.Upcoming[i].URL += "&q=low"
+			} else {
+				seg.Upcoming[i].URL += "?q=low"
+			}
+		}
+	}
+
+	// Prewarm upcoming segments in background
+	if low && s.opusAvailable {
+		go s.prewarmUpcoming(parts[0], parts[1])
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	jsonEnc(w, seg)
+}
+
+func (s *Server) handleTrack(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+	parts := strings.SplitN(id, "#", 2)
+	if len(parts) != 2 {
+		http.Error(w, "bad id", http.StatusBadRequest)
+		return
+	}
+	forceAdvance := r.URL.Query().Get("advance") == "1"
+	seg := s.Radio.NextSegment(parts[0], parts[1], forceAdvance)
+
+	low := r.URL.Query().Get("q") == "low"
+	if low {
+		for i := range seg.Upcoming {
+			if strings.Contains(seg.Upcoming[i].URL, "?") {
+				seg.Upcoming[i].URL += "&q=low"
+			} else {
+				seg.Upcoming[i].URL += "?q=low"
+			}
+		}
+	}
+
+	if low && s.opusAvailable {
+		go s.prewarmUpcoming(parts[0], parts[1])
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	jsonEnc(w, seg)
 }
@@ -230,17 +309,14 @@ func (s *Server) handleNext(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	packName := r.PathValue("pack")
 	key := r.PathValue("key")
-	// key may be URL-encoded with slashes; rejoin if multiple segments
 	if r.PathValue("key") == "" {
 		key = ""
 	}
-	// reconstruct key from path (strip /stream/{pack}/)
 	prefix := "/stream/" + packName + "/"
 	if idx := strings.Index(r.URL.Path, prefix); idx >= 0 {
 		key = r.URL.Path[idx+len(prefix):]
 	}
 	key = strings.TrimPrefix(key, "/")
-	// Try key as-is first (for packs with underscore keys); if not found and no slash, try t/ prefix
 	p := s.Lib.PackByName(packName)
 	if p != nil {
 		if _, found := p.Files[key]; !found && !strings.Contains(key, "/") {
@@ -249,7 +325,6 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	} else if !strings.Contains(key, "/") {
 		key = "t/" + key
 	}
-	// Prefer direct pack lookup
 	p = s.Lib.PackByName(packName)
 	var fe FileEntry
 	var ok bool
@@ -268,6 +343,66 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		p = p2
 		fe = fe2
 	}
+
+	low := r.URL.Query().Get("q") == "low"
+
+	if low && s.opusAvailable {
+		relPath := key
+		cachePath := filepath.Join(s.CacheDir, packName, relPath+".opus")
+		if info, err := os.Stat(cachePath); err == nil && !info.IsDir() {
+			w.Header().Set("Content-Type", "audio/ogg")
+			http.ServeFile(w, r, cachePath)
+			return
+		}
+
+		lockKey := packName + "\x00" + key
+		s.transcodeMu.Lock()
+		mu, exists := s.transcodeLocks[lockKey]
+		if !exists {
+			mu = &sync.Mutex{}
+			s.transcodeLocks[lockKey] = mu
+		}
+		s.transcodeMu.Unlock()
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		// Double-check cache after acquiring lock
+		if info, err := os.Stat(cachePath); err == nil && !info.IsDir() {
+			w.Header().Set("Content-Type", "audio/ogg")
+			http.ServeFile(w, r, cachePath)
+			return
+		}
+
+		voice := isVoiceClip(key)
+		if !voice {
+			if f, err := os.Open(p.Path); err == nil {
+				sr := io.NewSectionReader(f, fe.Offset, fe.Length)
+				mono, _ := isOpusMono(sr)
+				sr.Seek(0, io.SeekStart)
+				if mono {
+					voice = true
+				}
+				f.Close()
+			}
+		}
+
+		rate := s.LowVoiceBitrate
+		profile := "--downmix-mono --speech"
+		if !voice {
+			rate = s.LowBitrate
+			profile = "--music"
+		}
+
+		cached, err := s.transcodeToCache(p, fe, cachePath, rate, profile)
+		if err == nil {
+			w.Header().Set("Content-Type", "audio/ogg")
+			http.ServeFile(w, r, cached)
+			return
+		}
+		// fall through to original on transcode failure
+	}
+
 	f, err := os.Open(p.Path)
 	if err != nil {
 		http.Error(w, "open failed", http.StatusInternalServerError)
@@ -285,6 +420,104 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", ct)
 	http.ServeContent(w, r, filepath.Base(key), zeroTime, sr)
+}
+
+func (s *Server) transcodeToCache(p *Pack, fe FileEntry, cachePath, rate, profile string) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0755); err != nil {
+		return "", err
+	}
+	tmpFile := cachePath + ".tmp"
+
+	f, err := os.Open(p.Path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	sr := io.NewSectionReader(f, fe.Offset, fe.Length)
+
+	dec := exec.Command(s.opusDecPath, "--force-wav", "-", "-")
+	dec.Stdin = sr
+	decOut, err := dec.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := dec.Start(); err != nil {
+		return "", err
+	}
+
+	args := []string{"--quiet", "--bitrate", rate}
+	if profile != "" {
+		for _, fl := range strings.Fields(profile) {
+			args = append(args, fl)
+		}
+	}
+	args = append(args, "-", tmpFile)
+	enc := exec.Command(s.opusEncPath, args...)
+	enc.Stdin = decOut
+	var encErr bytes.Buffer
+	enc.Stderr = &encErr
+
+	if err := enc.Start(); err != nil {
+		dec.Wait()
+		return "", err
+	}
+	encErrCh := make(chan error, 1)
+	go func() { encErrCh <- enc.Wait() }()
+
+	if err := dec.Wait(); err != nil {
+		enc.Process.Kill()
+		<-encErrCh
+		return "", err
+	}
+
+	if err := <-encErrCh; err != nil {
+		os.Remove(tmpFile)
+		return "", err
+	}
+
+	if err := os.Rename(tmpFile, cachePath); err != nil {
+		os.Remove(tmpFile)
+		return "", err
+	}
+	return cachePath, nil
+}
+
+func isVoiceClip(key string) bool {
+	low := strings.ToLower(key)
+	for _, kw := range []string{"adverts", "news", "jingle", "dj", "intro", "outro", "toads", "tonews", "id_"} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isOpusMono(sr *io.SectionReader) (bool, error) {
+	buf := make([]byte, 4096)
+	n, err := sr.Read(buf)
+	if err != nil && err != io.EOF {
+		return false, err
+	}
+	data := buf[:n]
+	idx := bytes.Index(data, []byte("OpusHead"))
+	if idx < 0 {
+		return false, nil
+	}
+	if idx+10 > len(data) {
+		return false, nil
+	}
+	channels := int(data[idx+9])
+	return channels == 1, nil
+}
+
+func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/svg+xml")
+	sub, err := fs.Sub(webFS, "web")
+	if err != nil {
+		http.Error(w, "embed err", http.StatusInternalServerError)
+		return
+	}
+	http.FileServer(http.FS(sub)).ServeHTTP(w, r)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -449,12 +682,239 @@ func (s *Server) handleLegacyStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+
+	low := r.URL.Query().Get("q") == "low"
+
+	if low && s.opusAvailable {
+		relPath := cleanPath
+		cachePath := filepath.Join(s.CacheDir, "legacy", relPath+".opus")
+		if cinfo, err := os.Stat(cachePath); err == nil && !cinfo.IsDir() {
+			w.Header().Set("Content-Type", "audio/ogg")
+			http.ServeFile(w, r, cachePath)
+			return
+		}
+
+		lockKey := "legacy\x00" + cleanPath
+		s.transcodeMu.Lock()
+		mu, exists := s.transcodeLocks[lockKey]
+		if !exists {
+			mu = &sync.Mutex{}
+			s.transcodeLocks[lockKey] = mu
+		}
+		s.transcodeMu.Unlock()
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		if cinfo, err := os.Stat(cachePath); err == nil && !cinfo.IsDir() {
+			w.Header().Set("Content-Type", "audio/ogg")
+			http.ServeFile(w, r, cachePath)
+			return
+		}
+
+		voice := isVoiceClip(cleanPath)
+		if !voice {
+			if f, err := os.Open(fullPath); err == nil {
+				mono, _ := isOpusMonoFile(f)
+				f.Close()
+				if mono {
+					voice = true
+				}
+			}
+		}
+
+		rate := s.LowVoiceBitrate
+		profile := "--downmix-mono --speech"
+		if !voice {
+			rate = s.LowBitrate
+			profile = "--music"
+		}
+
+		cached, err := s.transcodeFileToCache(fullPath, cachePath, rate, profile)
+		if err == nil {
+			w.Header().Set("Content-Type", "audio/ogg")
+			http.ServeFile(w, r, cached)
+			return
+		}
+	}
+
 	ct := mime.TypeByExtension(filepath.Ext(fullPath))
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", ct)
 	http.ServeFile(w, r, fullPath)
+}
+
+func isOpusMonoFile(f *os.File) (bool, error) {
+	buf := make([]byte, 4096)
+	n, err := f.Read(buf)
+	if err != nil && err != io.EOF {
+		return false, err
+	}
+	data := buf[:n]
+	idx := bytes.Index(data, []byte("OpusHead"))
+	if idx < 0 {
+		return false, nil
+	}
+	if idx+10 > len(data) {
+		return false, nil
+	}
+	channels := int(data[idx+9])
+	return channels == 1, nil
+}
+
+func (s *Server) transcodeFileToCache(srcPath, cachePath, rate, profile string) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0755); err != nil {
+		return "", err
+	}
+	tmpFile := cachePath + ".tmp"
+
+	f, err := os.Open(srcPath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	dec := exec.Command(s.opusDecPath, "--force-wav", "-", "-")
+	dec.Stdin = f
+	decOut, err := dec.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := dec.Start(); err != nil {
+		return "", err
+	}
+
+	args := []string{"--quiet", "--bitrate", rate}
+	if profile != "" {
+		for _, fl := range strings.Fields(profile) {
+			args = append(args, fl)
+		}
+	}
+	args = append(args, "-", tmpFile)
+	enc := exec.Command(s.opusEncPath, args...)
+	enc.Stdin = decOut
+	var encErr bytes.Buffer
+	enc.Stderr = &encErr
+
+	if err := enc.Start(); err != nil {
+		dec.Wait()
+		return "", err
+	}
+	encErrCh := make(chan error, 1)
+	go func() { encErrCh <- enc.Wait() }()
+
+	if err := dec.Wait(); err != nil {
+		enc.Process.Kill()
+		<-encErrCh
+		return "", err
+	}
+
+	if err := <-encErrCh; err != nil {
+		os.Remove(tmpFile)
+		return "", err
+	}
+
+	if err := os.Rename(tmpFile, cachePath); err != nil {
+		os.Remove(tmpFile)
+		return "", err
+	}
+	return cachePath, nil
+}
+
+func (s *Server) prewarmUpcoming(packName, stationName string) {
+	segs := s.Radio.PreviewUpcoming(packName, stationName, 2)
+	for _, seg := range segs {
+		if seg.Track != nil && seg.Track.URL != "" {
+			s.prewarmTrackURL(packName, seg.Track.URL)
+		}
+		for _, d := range seg.DJIntro {
+			for _, k := range d.Keys {
+				if k != "" {
+					s.prewarmKey(packName, k)
+				}
+			}
+		}
+		for _, d := range seg.DJOutro {
+			for _, k := range d.Keys {
+				if k != "" {
+					s.prewarmKey(packName, k)
+				}
+			}
+		}
+	}
+}
+
+func (s *Server) prewarmTrackURL(packName, url string) {
+	urlPath := url
+	if strings.Contains(urlPath, "?") {
+		urlPath = urlPath[:strings.Index(urlPath, "?")]
+	}
+	parts := strings.SplitN(strings.TrimPrefix(urlPath, "/stream/"), "/", 2)
+	if len(parts) != 2 {
+		return
+	}
+	s.prewarmKey(parts[0], parts[1])
+}
+
+func (s *Server) prewarmKey(packName, key string) {
+	if !s.opusAvailable {
+		return
+	}
+	select {
+	case prewarmSem <- struct{}{}:
+		defer func() { <-prewarmSem }()
+	default:
+		return
+	}
+	go s.prewarmSegment(packName, key)
+}
+
+func (s *Server) prewarmSegment(packName, key string) {
+	if !s.opusAvailable {
+		return
+	}
+	p := s.Lib.PackByName(packName)
+	var fe FileEntry
+	var ok bool
+	if p != nil {
+		fe, ok = p.Files[key]
+	}
+	if !ok {
+		p2, fe2, found := s.Lib.FindEntry(key)
+		if !found {
+			return
+		}
+		p = p2
+		fe = fe2
+	}
+
+	relPath := key
+	cachePath := filepath.Join(s.CacheDir, packName, relPath+".opus")
+	if info, err := os.Stat(cachePath); err == nil && !info.IsDir() {
+		return
+	}
+
+	voice := isVoiceClip(key)
+	if !voice {
+		if f, err := os.Open(p.Path); err == nil {
+			mono, _ := isOpusMonoFile(f)
+			f.Close()
+			if mono {
+				voice = true
+			}
+		}
+	}
+
+	rate := s.LowVoiceBitrate
+	profile := "--downmix-mono --speech"
+	if !voice {
+		rate = s.LowBitrate
+		profile = "--music"
+	}
+
+	s.transcodeToCache(p, fe, cachePath, rate, profile)
 }
 
 func jsonEnc(w http.ResponseWriter, v interface{}) {

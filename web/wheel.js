@@ -1,6 +1,6 @@
 const a1 = document.getElementById('a1');
 const a2 = document.getElementById('a2');
-let active = a1, inactive = a2;
+let active = a1;
 let channels = [];
 let allChannels = [];
 let currentChannel = null;
@@ -19,6 +19,136 @@ let uiMode = 'classic';
 let currentSegType='', currentSegState='', currentTrackTitle='', currentTrackArtist='', currentTrackLine='';
 let currentTrackObj = null;
 let adsOn=true, showSource=false, seekbarEnabled=true;
+
+// ---- Audio quality toggle (Low-Bandwidth-Modus) ----
+let audioQuality = localStorage.getItem('awc_audio_quality') || 'auto';
+let autoDowngraded = false;
+let qualityBufferStart = 0;
+let preloadControllers = new Map();
+
+const QUALITY_AUTO = 'auto';
+const QUALITY_LOW = 'low';
+const QUALITY_HQ = 'hq';
+
+function streamUrl(url){
+  if(!url) return url;
+  url = url.replace(/[?&]q=low(&|$)/, '$1').replace(/[?&]q=low$/, '');
+  const low = audioQuality === QUALITY_LOW || (audioQuality === QUALITY_AUTO && autoDowngraded);
+  if(low){
+    return url + (url.includes('?') ? '&q=low' : '?q=low');
+  }
+  return url;
+}
+
+function updateQualityButton(){
+  const btn = document.getElementById('qualityBtn');
+  if(!btn) return;
+  let label = '';
+  if(audioQuality === QUALITY_LOW) label = '📉 Low';
+  else if(audioQuality === QUALITY_HQ) label = '🎧 HQ';
+  else {
+    label = autoDowngraded ? '📶 Auto (48k)' : '📶 Auto';
+  }
+  btn.textContent = label;
+}
+
+function toggleAudioQuality(){
+  const pos = active.currentTime;
+  const wasPlaying = isPlaying;
+  if(audioQuality === QUALITY_AUTO){ audioQuality = QUALITY_LOW; autoDowngraded = false; }
+  else if(audioQuality === QUALITY_LOW){ audioQuality = QUALITY_HQ; }
+  else { audioQuality = QUALITY_AUTO; autoDowngraded = false; }
+  localStorage.setItem('awc_audio_quality', audioQuality);
+  updateQualityButton();
+  const newSrc = streamUrl(active.src);
+  if(newSrc !== active.src){
+    active.src = newSrc;
+    active.addEventListener('loadedmetadata', function onLm(){
+      active.removeEventListener('loadedmetadata', onLm);
+      try{ active.currentTime = pos; }catch(e){}
+      if(wasPlaying){ active.play().catch(()=>{}); }
+    }, {once:true});
+    active.load();
+  }
+}
+
+function initAutoQuality(){
+  if(audioQuality !== QUALITY_AUTO) return;
+  const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  if(conn){
+    if(conn.saveData === true){ autoDowngraded = true; updateQualityButton(); }
+    const et = conn.effectiveType || '';
+    if(['slow-2g','2g','3g'].includes(et)){ autoDowngraded = true; updateQualityButton(); }
+  }
+  qualityBufferStart = 0;
+  active.addEventListener('waiting', onQualityWaiting);
+  active.addEventListener('playing', onQualityPlaying);
+  active.addEventListener('canplay', onQualityPlaying);
+}
+
+function onQualityWaiting(){
+  if(audioQuality !== QUALITY_AUTO) return;
+  qualityBufferStart = Date.now();
+}
+function onQualityPlaying(){
+  if(audioQuality !== QUALITY_AUTO) return;
+  if(qualityBufferStart > 0 && Date.now() - qualityBufferStart > 2500){
+    autoDowngraded = true;
+    updateQualityButton();
+  }
+  qualityBufferStart = 0;
+}
+
+function getStationName(){
+  const ch = currentChannel? channels.find(c=>c.id===currentChannel) : null;
+  return ch ? ch.name : '';
+}
+
+function updateDocumentTitle(){
+  const playing = isPlaying && currentChannel;
+  let main = currentTrackTitle || '';
+  if(currentTrackObj && currentTrackObj.artist && currentTrackObj.artist !== 'Unknown'){
+    main = currentTrackObj.artist + ' – ' + currentTrackTitle;
+  }
+  const station = getStationName();
+  if(currentMode === 'mp3'){
+    document.title = '▶ ' + main + ' | GTA MP3-Player';
+  } else if(playing && main){
+    document.title = '▶ ' + main + ' | ' + station;
+  } else if(playing){
+    document.title = '▶ ' + (currentTrackTitle || '') + ' | ' + station;
+  } else if(currentChannel && !playing && currentTrackTitle){
+    document.title = '⏸ ' + main + ' | ' + station;
+  } else if(currentChannel && !playing){
+    document.title = '⏸ ' + (currentTrackTitle || '') + ' | ' + station;
+  } else {
+    document.title = 'GTA Webradio';
+  }
+}
+
+function abortPreload(key){
+  const c = preloadControllers.get(key);
+  if(c){ c.abort(); preloadControllers.delete(key); }
+}
+function abortAllPreloads(){
+  preloadControllers.forEach(c=>c.abort());
+  preloadControllers.clear();
+}
+function preloadSegment(url){
+  if(!url) return;
+  try{
+    const u = new URL(url, window.location.origin);
+    const key = u.pathname;
+    abortPreload(key);
+    const ctrl = new AbortController();
+    preloadControllers.set(key, ctrl);
+    fetch(url, { priority: 'low', signal: ctrl.signal }).then(()=>{
+      preloadControllers.delete(key);
+    }).catch(()=>{
+      preloadControllers.delete(key);
+    });
+  }catch(e){}
+}
 
 const GENRES=["Rock, Metal & Punk","Pop, 80s & Wave","Hip-Hop, Rap & R&B","Electronic, Dance & Club","Funk, Soul, Disco & Jazz","Reggae & Dancehall","Latin & World","Country & Blues","Talk & Podcasts"];
 const GAME_ORDER=["GTA 1","GTA 2","GTA III","GTA IV","GTA Liberty City Stories","GTA San Andreas","GTA Vice City","GTA Vice City Stories","GTA V","GTA VI"];
@@ -68,6 +198,7 @@ function stopExtras(){
   activeTimers=[];
   if(currentDJAudio){ try{currentDJAudio.pause();currentDJAudio.src='';}catch(e){} currentDJAudio=null; }
   currentDJPoints=[];
+  abortAllPreloads();
 }
 
 async function loadSettings(){
@@ -204,6 +335,12 @@ function buildFilterBar(){
       selectChannel(src[Math.floor(Math.random()*src.length)].id);
     });
   }
+  const qb=document.getElementById('qualityBtn');
+  if(qb && !qb.dataset.bound){
+    qb.dataset.bound='1';
+    qb.addEventListener('click', toggleAudioQuality);
+  }
+  updateQualityButton();
 }
 function applyChannelFilter(){
   const viewEl = document.getElementById(uiView === 'wheel' ? 'wheelView' : 'listView');
@@ -403,7 +540,7 @@ async function selectChannel(id){
   stopExtras();
   try{ a1.pause(); a1.currentTime=0; a1.src=''; }catch(e){}
   try{ a2.pause(); a2.currentTime=0; a2.src=''; }catch(e){}
-  active=a1; inactive=a2;
+  active=a1;
   isPlaying=false;
   currentSegType=''; currentSegState=''; currentTrackTitle=''; currentTrackArtist=''; currentTrackLine='';
   document.getElementById('tracklistContent').innerHTML='';
@@ -455,10 +592,9 @@ function playTrack(ch, it){
   stopExtras();
   try{ active.pause(); active.currentTime=0; }catch(e){}
   const vol=parseFloat(document.getElementById('volume').value||'0.8');
-  const url='/stream/'+ch.pack+'/'+it.k;
-  inactive.src=url;
-  inactive.load();
-  const old=active; active=inactive; inactive=old;
+  const url=streamUrl('/stream/'+ch.pack+'/'+it.k);
+  active.src=url;
+  active.load();
   active.volume=vol;
   active.play().catch(e=>console.error('play failed',e));
   isPlaying=true;
@@ -468,27 +604,76 @@ function playTrack(ch, it){
   currentSegType=ch.type; currentSegState='track';
   updateWheelCenter();
   updateNowPlayingStrip();
+  updateDocumentTitle();
   closeDrawer('tracklistDrawer');
 }
 
-async function playNext(advance = false){
+async function playNext(advance = false, retry = 0){
   if(!currentChannel) return;
   stopExtras();
-  const url = '/api/channel/'+encodeURIComponent(currentChannel)+'/next' + (advance ? '?advance=1' : '');
+  const low = audioQuality === QUALITY_LOW || (audioQuality === QUALITY_AUTO && autoDowngraded);
+  const baseUrl = '/api/channel/'+encodeURIComponent(currentChannel)+'/next' + (advance ? '?advance=1' : '');
+  const url = baseUrl + (low ? (baseUrl.includes('?') ? '&q=low' : '?q=low') : '');
   const r = await fetch(url);
   const seg = await r.json();
-  if(!seg.track) return;
+  if(!seg || !seg.track || seg.type === 'error'){
+    console.warn('playNext: invalid segment', seg && seg.type, 'retry', retry);
+    if(retry < 2){
+      setTimeout(()=>playNext(true, retry+1), 300);
+      return;
+    }
+    return;
+  }
   const t = seg.track;
   const offset = seg.offset || 0;
   const vol = parseFloat(document.getElementById('volume').value||'0.8');
-  inactive.src = t.url;
-  inactive.load();
-  try{ active.pause(); }catch(e){}
-  const old=active;
-  active=inactive; inactive=old;
+  active.src = streamUrl(t.url);
+  active.load();
   active.volume=vol;
+  // Register handlers BEFORE play()
+  let endedHandled = false;
+  active.onended = ()=>{
+    if(endedHandled) return;
+    endedHandled = true;
+    if(!isPlaying) return;
+    // If a DJ outro is still playing, wait for it to finish
+    if(currentDJAudio && !currentDJAudio.ended && !currentDJAudio.paused){
+      let outroDone = false;
+      const finish = ()=>{
+        if(outroDone) return;
+        outroDone = true;
+        currentDJAudio.onended = null;
+        currentDJAudio.onerror = null;
+        currentDJAudio.onpause = null;
+        currentDJAudio=null;
+        if(isPlaying) playNext(true);
+      };
+      const maxWait = setTimeout(finish, 8000);
+      currentDJAudio.onended = finish;
+      currentDJAudio.onerror = finish;
+      currentDJAudio.onpause = finish;
+      return;
+    }
+    if(isPlaying) playNext(true);
+  };
+  active.onerror = ()=>{
+    if(!isPlaying) return;
+    setTimeout(()=>playNext(true), 300);
+  };
   const pr = active.play();
-  if(pr) pr.catch(e=>console.error('play failed',e));
+  if(pr){
+    pr.catch(e=>{
+      console.error('play failed', e);
+      if(e.name === 'NotAllowedError'){
+        isPlaying = false;
+        updateWheelCenter();
+        updateNowPlayingStrip();
+        updateDocumentTitle();
+        return;
+      }
+      setTimeout(()=>{ if(isPlaying) playNext(true); }, 500);
+    });
+  }
   active.onloadedmetadata = () => {
     if(seg.type==='legacy' && !seekbarEnabled && isFinite(active.duration) && active.duration > 0){
       active.currentTime = Math.floor(Date.now()/1000) % active.duration;
@@ -520,6 +705,10 @@ async function playNext(advance = false){
   }
   updateWheelCenter();
   updateNowPlayingStrip();
+  updateDocumentTitle();
+  if(seg.upcoming && seg.upcoming.length){
+    preloadSegment(seg.upcoming[0].url);
+  }
   if('mediaSession' in navigator){
     navigator.mediaSession.metadata=new MediaMetadata({title:t.title,artist:t.artist,album:currentChannel});
     navigator.mediaSession.setActionHandler('play',()=>togglePlay());
@@ -539,9 +728,14 @@ async function playNext(advance = false){
         playDJSequential(pt.dj.keys, t.pack, vol);
       }
     });
+    // stop DJ audio when its end window is exceeded, but NOT if the song is about to end
     if(currentDJAudio){
       const pt = currentDJPoints.find(p=>p.dj.triggered && !p.dj.finished);
       if(pt && pt.dj.end && pt.dj.end > pt.dj.start && active.currentTime >= pt.dj.end){
+        // If the main song is nearly done, let the outro play out instead of cutting it
+        if(pt.type === 'outro' && isFinite(active.duration) && active.duration - active.currentTime < 1.5){
+          return;
+        }
         pt.dj.finished=true;
         try{currentDJAudio.pause();currentDJAudio.src='';}catch(e){}
         currentDJAudio=null;
@@ -552,7 +746,7 @@ async function playNext(advance = false){
   };
   if(seg.type==='voice' && seg.jingles && seg.jingles.length){
     const ctx=new (window.AudioContext||window.webkitAudioContext)();
-    fetch(t.url).then(r=>r.arrayBuffer()).then(buf=>ctx.decodeAudioData(buf)).then(audioBuf=>{
+    fetch(streamUrl(t.url)).then(r=>r.arrayBuffer()).then(buf=>ctx.decodeAudioData(buf)).then(audioBuf=>{
       const data=audioBuf.getChannelData(0);
       const sr=audioBuf.sampleRate;
       const windowSize=Math.floor(sr*0.5);
@@ -565,7 +759,7 @@ async function playNext(advance = false){
       }
       if(hasQuiet){
         seg.jingles.forEach(j=>{
-          const a=new Audio(j.url||('/stream/'+t.pack+'/'+j.key));
+          const a=new Audio(streamUrl(j.url||('/stream/'+t.pack+'/'+j.key)));
           a.volume=vol*0.2512;
           a.loop=true;
           a.play().catch(()=>{});
@@ -574,8 +768,6 @@ async function playNext(advance = false){
       }
     }).catch(()=>{});
   }
-  active.onended = ()=>{ if(isPlaying) playNext(true); };
-  active.onerror = ()=>{ if(isPlaying) setTimeout(()=>playNext(true),300); };
 }
 
 function playDJSequential(keys, pack, vol){
@@ -583,7 +775,7 @@ function playDJSequential(keys, pack, vol){
   if(currentDJAudio){ try{currentDJAudio.pause();currentDJAudio.src='';}catch(e){} currentDJAudio=null; }
   const key = keys[Math.floor(Math.random()*keys.length)];
   active.volume = parseFloat(document.getElementById('volume').value||'0.8')*0.25;
-  const a=new Audio('/stream/'+pack+'/'+key);
+  const a=new Audio(streamUrl('/stream/'+pack+'/'+key));
   a.volume=vol*0.9;
   currentDJAudio=a;
   activeExtras.push(a);
@@ -602,6 +794,7 @@ function togglePlay(){
   if(isPlaying){ a1.pause(); a2.pause(); stopExtras(); isPlaying=false; }
   else { active.play(); isPlaying=true; }
   updateWheelCenter();
+  updateDocumentTitle();
 }
 
 function toggleMute(){
@@ -871,7 +1064,7 @@ function playPlaylist(id, shuffle){
   currentTrackTitle = tracks[0].title || tracks[0].key;
   currentTrackArtist = pl.name;
   currentTrackLine = '';
-  active.src = tracks[0].url;
+  active.src = streamUrl(tracks[0].url);
   active.load();
   isPlaying = true;
   updateWheelCenter();
@@ -892,7 +1085,7 @@ function playPlaylistNext(){
   currentTrackTitle = t.title || t.key;
   currentTrackArtist = userPlaylists[currentPlaylistId]?.name || '';
   currentTrackLine = '';
-  active.src = t.url;
+  active.src = streamUrl(t.url);
   active.load();
   updateWheelCenter();
   updateNowPlayingStrip();
@@ -917,7 +1110,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   renderUserPlaylists();
 });
 
-(async()=>{ await loadChannels(); await loadSettings(); applyView(); })();
+(async()=>{ await loadChannels(); await loadSettings(); initAutoQuality(); applyView(); })();
 const WP_BUNDLE_URL = '/webamp.bundle.min.js';
 const WP_ACTIVE_KEY = 'awc_wp_active';
 let wpWebamp = null;
@@ -930,7 +1123,7 @@ let wpResizeObserver = null;
 let wpDocumentInterceptionInstalled = false;
 
 function wpConvertTrack(t){
-  return { url: t.url, metaData: { artist: t.artist || t.station || '', title: t.title || t.key || '' } };
+  return { url: streamUrl(t.url), metaData: { artist: t.artist || t.station || '', title: t.title || t.key || '' } };
 }
 function wpTracksForPlaylist(id){
   const pl = userPlaylists[id];
@@ -1483,6 +1676,7 @@ async function wpEnterMp3(){
   isPlaying = false;
   stopExtras();
   wpUpdateModeUI();
+  updateDocumentTitle();
   try {
     await wpEnsureInit();
     if (wpWebamp) {
@@ -1507,6 +1701,7 @@ function wpEnterRadio(){
   }
   currentMode = 'radio';
   wpUpdateModeUI();
+  updateDocumentTitle();
   const target = wpLastRadioChannel || (channels[0] && channels[0].id) || null;
   if (target) {
     if (channels.some(c => c.id === target)) selectChannel(target);
